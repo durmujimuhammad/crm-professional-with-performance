@@ -1,0 +1,1070 @@
+// NovaCRM - Prisma Schema with MySQL
+// Database: MySQL 8.0+
+// Features: Complete CRM models with indexes for performance
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// CORE MODELS
+// ============================================================================
+
+/// User model untuk autentikasi & RBAC
+model User {
+  id                    String       @id @default(cuid())
+  email                 String       @unique
+  name                  String?
+  passwordHash          String
+  avatar                String?
+  phone                 String?
+  role                  Role         @default(SALES)                    // ADMIN, MANAGER, SALES, VIEWER
+  department            String?
+  
+  // Relasi
+  leads                 Lead[]       @relation("LeadOwner")
+  contacts              Contact[]    @relation("ContactOwner")
+  deals                 Deal[]       @relation("DealOwner")
+  tasks                 Task[]       @relation("TaskOwner")
+  activities            Activity[]   @relation("ActivityCreatedBy")
+  createdTickets        Ticket[]     @relation("TicketCreatedBy")
+  assignedTickets       Ticket[]     @relation("TicketAssignedTo")
+  calendarEvents        CalendarEvent[] @relation("CalendarEventOwner")
+  leadScores            LeadScoreLog[] @relation("LeadScoredBy")
+  badges                UserBadge[]
+  gamificationPoints    GamificationPoint[]
+  emailLogs             EmailLog[]   @relation("EmailSentBy")
+  customFields          CustomField[] @relation("CreatedByUser")
+  workflowRuns          WorkflowRun[] @relation("WorkflowExecutedBy")
+  notifications         Notification[]
+  portalAccounts        CustomerPortalAccount[] @relation("PortalAccountManager")
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([email])
+  @@index([role])
+  @@index([createdAt])
+}
+
+/// Lead model untuk prospek & opportunities
+model Lead {
+  id                    String       @id @default(cuid())
+  firstName             String
+  lastName              String
+  email                 String?
+  phone                 String?
+  company               String?
+  position              String?
+  source                LeadSource   @default(OTHER)                   // WEB_FORM, REFERRAL, COLD_CALL, EMAIL, SOCIAL, OTHER
+  status                LeadStatus   @default(NEW)                     // NEW, CONTACTED, QUALIFIED, PROPOSAL, NEGOTIATION, LOST
+  score                 Int          @default(0)                       // Lead scoring (0-100)
+  temperature           Temperature  @default(COLD)                    // COLD, WARM, HOT
+  
+  // Prioritas & Urgency
+  priority              Priority     @default(MEDIUM)
+  expectedCloseDate     DateTime?
+  budget                Decimal?     @db.Decimal(10, 2)
+  
+  // Ownership
+  ownerId               String
+  owner                 User         @relation("LeadOwner", fields: [ownerId], references: [id])
+  
+  // Relasi
+  contact               Contact?     @relation("LeadToContact")
+  notes                 String?      @db.LongText
+  activities            Activity[]   @relation("ActivityLead")
+  tasks                 Task[]       @relation("TaskLead")
+  customFieldValues     CustomFieldValue[]
+  scoreLogs             LeadScoreLog[]
+  campaigns             Campaign[]   @relation("CampaignLeads")
+  
+  // Metadata
+  isConverted           Boolean      @default(false)
+  convertedAt           DateTime?
+  convertedToContactId  String?
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([email])
+  @@index([ownerId])
+  @@index([status])
+  @@index([temperature])
+  @@index([score])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([status, temperature])
+}
+
+/// Contact model untuk detail kontak
+model Contact {
+  id                    String       @id @default(cuid())
+  firstName             String
+  lastName              String
+  email                 String?
+  phone                 String?
+  mobilePhone           String?
+  company               String?
+  position              String?
+  department            String?
+  website               String?
+  
+  // Alamat
+  street                String?
+  city                  String?
+  state                 String?
+  postalCode            String?
+  country               String?
+  
+  // Relasi Lead
+  leadId                String?       @unique
+  lead                  Lead?         @relation("LeadToContact", fields: [leadId], references: [id])
+  
+  // Ownership
+  ownerId               String
+  owner                 User         @relation("ContactOwner", fields: [ownerId], references: [id])
+  
+  // Relasi
+  deals                 Deal[]        @relation("DealContact")
+  activities            Activity[]    @relation("ActivityContact")
+  tasks                 Task[]        @relation("TaskContact")
+  socialAccounts        SocialAccount[]
+  customFieldValues     CustomFieldValue[]
+  notes                 String?       @db.LongText
+  
+  // Metadata
+  doNotCall             Boolean       @default(false)
+  doNotEmail            Boolean       @default(false)
+  
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  
+  @@index([email])
+  @@index([ownerId])
+  @@index([company])
+  @@index([createdAt])
+}
+
+/// Deal model untuk sales opportunities
+model Deal {
+  id                    String       @id @default(cuid())
+  name                  String
+  description           String?      @db.LongText
+  
+  // Nilai & Finansial
+  amount                Decimal      @db.Decimal(12, 2)               // Nilai deal
+  probability           Int          @default(50)                      // 0-100 persen
+  expectedRevenue       Decimal      @db.Decimal(12, 2)               // amount * probability
+  discount              Decimal?     @db.Decimal(10, 2)               // Diskon
+  tax                   Decimal?     @db.Decimal(10, 2)               // Pajak
+  
+  // Timeline
+  expectedCloseDate     DateTime
+  closedAt              DateTime?
+  
+  // Status & Stage
+  stage                 DealStage    @default(PROSPECT)               // PROSPECT, QUALIFICATION, PROPOSAL, NEGOTIATION, DECISION, CLOSED_WON, CLOSED_LOST
+  status                DealStatus   @default(OPEN)                   // OPEN, WON, LOST
+  lostReason            String?
+  
+  // Relasi
+  contactId             String
+  contact               Contact      @relation("DealContact", fields: [contactId], references: [id])
+  
+  ownerId               String
+  owner                 User         @relation("DealOwner", fields: [ownerId], references: [id])
+  
+  products              DealProduct[]
+  activities            Activity[]   @relation("ActivityDeal")
+  tasks                 Task[]       @relation("TaskDeal")
+  quotes                Quote[]      @relation("QuoteDeal")
+  customFieldValues     CustomFieldValue[]
+  
+  // Metadata
+  isForecast            Boolean      @default(false)
+  forecastCategory      String?      // PIPELINE, BEST_CASE, COMMITTED, CLOSED
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([contactId])
+  @@index([ownerId])
+  @@index([stage])
+  @@index([status])
+  @@index([expectedCloseDate])
+  @@index([ownerId, stage(sort: Asc), expectedCloseDate(sort: Asc)])
+  @@index([stage, status])
+}
+
+/// DealProduct - Produk dalam Deal
+model DealProduct {
+  id                    String       @id @default(cuid())
+  dealId                String
+  deal                  Deal         @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  
+  productId             String
+  product               Product      @relation(fields: [productId], references: [id])
+  
+  quantity              Int          @default(1)
+  unitPrice             Decimal      @db.Decimal(10, 2)
+  discount              Decimal?     @db.Decimal(10, 2)
+  subtotal              Decimal      @db.Decimal(12, 2)               // quantity * unitPrice - discount
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([dealId])
+  @@index([productId])
+  @@unique([dealId, productId])
+}
+
+/// Activity model untuk tracking interaksi
+model Activity {
+  id                    String       @id @default(cuid())
+  type                  ActivityType                                   // CALL, EMAIL, MEETING, NOTE, TASK
+  title                 String
+  description           String?      @db.LongText
+  status                ActivityStatus @default(OPEN)                 // OPEN, COMPLETED, CANCELLED
+  
+  // Relasi
+  createdById           String
+  createdBy             User         @relation("ActivityCreatedBy", fields: [createdById], references: [id])
+  
+  leadId                String?
+  lead                  Lead?        @relation("ActivityLead", fields: [leadId], references: [id], onDelete: SetNull)
+  
+  contactId             String?
+  contact               Contact?     @relation("ActivityContact", fields: [contactId], references: [id], onDelete: SetNull)
+  
+  dealId                String?
+  deal                  Deal?        @relation("ActivityDeal", fields: [dealId], references: [id], onDelete: SetNull)
+  
+  // Timeline
+  scheduledAt           DateTime?
+  completedAt           DateTime?
+  dueDate               DateTime?
+  duration              Int?                                            // Duration in minutes
+  
+  // Email specific
+  emailThreadId         String?
+  subject               String?
+  emailBody             String?      @db.LongText
+  
+  // Meeting specific
+  attendees             String?                                         // JSON array of attendee emails
+  location              String?
+  videoConferenceUrl    String?
+  
+  customFieldValues     CustomFieldValue[]
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([createdById])
+  @@index([leadId])
+  @@index([contactId])
+  @@index([dealId])
+  @@index([type])
+  @@index([status])
+  @@index([dueDate])
+  @@index([createdById, createdAt(sort: Desc)])
+}
+
+/// Task model untuk to-do items
+model Task {
+  id                    String       @id @default(cuid())
+  title                 String
+  description           String?      @db.LongText
+  status                TaskStatus   @default(TODO)                   // TODO, IN_PROGRESS, COMPLETED, CANCELLED
+  priority              Priority     @default(MEDIUM)
+  
+  // Dates
+  dueDate               DateTime?
+  completedAt           DateTime?
+  remindAt              DateTime?
+  
+  // Assignment
+  ownerId               String
+  owner                 User         @relation("TaskOwner", fields: [ownerId], references: [id])
+  
+  // Relasi
+  leadId                String?
+  lead                  Lead?        @relation("TaskLead", fields: [leadId], references: [id], onDelete: SetNull)
+  
+  contactId             String?
+  contact               Contact?     @relation("TaskContact", fields: [contactId], references: [id], onDelete: SetNull)
+  
+  dealId                String?
+  deal                  Deal?        @relation("TaskDeal", fields: [dealId], references: [id], onDelete: SetNull)
+  
+  customFieldValues     CustomFieldValue[]
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([ownerId])
+  @@index([status])
+  @@index([priority])
+  @@index([dueDate])
+  @@index([ownerId, status, dueDate(sort: Asc)])
+}
+
+// ============================================================================
+// ADVANCED FEATURES
+// ============================================================================
+
+/// EmailTemplate model untuk template email
+model EmailTemplate {
+  id                    String       @id @default(cuid())
+  name                  String
+  subject               String
+  htmlBody              String       @db.LongText
+  plainTextBody         String?      @db.LongText
+  category              String?                                         // sales, support, marketing
+  
+  // Variables yang bisa digunakan: {{firstName}}, {{lastName}}, {{company}}, dll
+  variables             String?                                         // JSON array
+  
+  isActive              Boolean      @default(true)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([isActive])
+  @@index([category])
+}
+
+/// EmailLog model untuk tracking email
+model EmailLog {
+  id                    String       @id @default(cuid())
+  to                    String
+  subject               String
+  
+  // Status pengiriman
+  status                EmailStatus  @default(SENT)                    // SENT, FAILED, BOUNCED, OPENED, CLICKED
+  
+  // Tracking
+  openedAt              DateTime?
+  clickedAt             DateTime?
+  clickedLinks          String?                                         // JSON array of clicked links
+  
+  // Sender
+  sentById              String
+  sentBy                User         @relation("EmailSentBy", fields: [sentById], references: [id])
+  
+  templateId            String?
+  template              EmailTemplate? @relation(fields: [templateId], references: [id])
+  
+  campaignId            String?
+  campaign              Campaign?    @relation(fields: [campaignId], references: [id])
+  
+  customFieldValues     CustomFieldValue[]
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([to])
+  @@index([status])
+  @@index([sentById])
+  @@index([campaignId])
+  @@index([createdAt])
+}
+
+/// Ticket model untuk customer support
+model Ticket {
+  id                    String       @id @default(cuid())
+  ticketNumber          String       @unique                           // Auto-generated: TCK-001
+  subject               String
+  description           String       @db.LongText
+  status                TicketStatus @default(OPEN)                   // OPEN, IN_PROGRESS, WAITING, RESOLVED, CLOSED
+  priority              Priority     @default(MEDIUM)
+  
+  // SLA Tracking
+  firstResponseTime     DateTime?
+  resolutionTime        DateTime?
+  satisfactionRating    Int?                                            // 1-5 stars
+  
+  // Assignment
+  createdById           String
+  createdBy             User         @relation("TicketCreatedBy", fields: [createdById], references: [id])
+  
+  assignedToId          String?
+  assignedTo            User?        @relation("TicketAssignedTo", fields: [assignedToId], references: [id])
+  
+  contactId             String?
+  contact               Contact?     @relation(fields: [contactId], references: [id])
+  
+  category              String?                                         // Technical, Billing, General
+  tags                  String?                                         // JSON array
+  
+  customFieldValues     CustomFieldValue[]
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  closedAt              DateTime?
+  
+  @@index([ticketNumber])
+  @@index([status])
+  @@index([priority])
+  @@index([assignedToId])
+  @@index([createdAt])
+  @@index([status, priority])
+}
+
+/// Quote model untuk proposal/penawaran
+model Quote {
+  id                    String       @id @default(cuid())
+  quoteNumber           String       @unique                           // Auto-generated: QUOTE-001
+  dealId                String
+  deal                  Deal         @relation("QuoteDeal", fields: [dealId], references: [id])
+  
+  // Status
+  status                QuoteStatus  @default(DRAFT)                   // DRAFT, SENT, ACCEPTED, REJECTED, EXPIRED
+  
+  // Finansial
+  subtotal              Decimal      @db.Decimal(12, 2)
+  tax                   Decimal      @db.Decimal(10, 2)
+  discount              Decimal?     @db.Decimal(10, 2)
+  total                 Decimal      @db.Decimal(12, 2)
+  
+  // Timeline
+  validUntil            DateTime?
+  sentAt                DateTime?
+  acceptedAt            DateTime?
+  
+  // Items
+  items                 QuoteItem[]
+  
+  // Notes & Terms
+  notes                 String?      @db.LongText
+  terms                 String?      @db.LongText
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([dealId])
+  @@index([status])
+  @@index([quoteNumber])
+}
+
+/// QuoteItem - Item dalam Quote
+model QuoteItem {
+  id                    String       @id @default(cuid())
+  quoteId               String
+  quote                 Quote        @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  
+  productId             String
+  product               Product      @relation(fields: [productId], references: [id])
+  
+  description           String?
+  quantity              Int
+  unitPrice             Decimal      @db.Decimal(10, 2)
+  discount              Decimal?     @db.Decimal(10, 2)
+  subtotal              Decimal      @db.Decimal(12, 2)
+  
+  @@index([quoteId])
+  @@index([productId])
+}
+
+/// Product model untuk produk/service
+model Product {
+  id                    String       @id @default(cuid())
+  name                  String
+  sku                   String?      @unique
+  description           String?      @db.LongText
+  category              String?                                         // Software, Service, Hardware, etc
+  
+  // Pricing
+  price                 Decimal      @db.Decimal(10, 2)
+  costPrice             Decimal?     @db.Decimal(10, 2)
+  currency              String       @default("USD")
+  
+  // Inventory (opsional)
+  quantity              Int          @default(0)
+  sku_                  String?                                         // SKU alternative
+  
+  // Relations
+  bundleItems           ProductBundleItem[] @relation("BundleContains")
+  parentBundles         ProductBundleItem[] @relation("ParentBundle")
+  dealProducts          DealProduct[]
+  quoteItems            QuoteItem[]
+  
+  isActive              Boolean      @default(true)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([isActive])
+  @@index([category])
+  @@index([sku])
+}
+
+/// ProductBundleItem - Bundling produk
+model ProductBundleItem {
+  id                    String       @id @default(cuid())
+  parentProductId       String
+  parentProduct         Product      @relation("ParentBundle", fields: [parentProductId], references: [id], onDelete: Cascade)
+  
+  childProductId        String
+  childProduct          Product      @relation("BundleContains", fields: [childProductId], references: [id])
+  
+  quantity              Int          @default(1)
+  discount              Decimal?     @db.Decimal(10, 2)
+  
+  @@unique([parentProductId, childProductId])
+  @@index([parentProductId])
+}
+
+/// CalendarEvent model untuk meeting/event
+model CalendarEvent {
+  id                    String       @id @default(cuid())
+  title                 String
+  description           String?      @db.LongText
+  
+  // Time
+  startTime             DateTime
+  endTime               DateTime
+  timezone              String       @default("UTC")
+  isAllDay              Boolean      @default(false)
+  
+  // Location & Meeting
+  location              String?
+  videoConferenceUrl    String?
+  
+  // Attendees
+  ownerId               String
+  owner                 User         @relation("CalendarEventOwner", fields: [ownerId], references: [id])
+  attendeeEmails        String?                                         // JSON array
+  
+  // Type
+  eventType             String?                                         // MEETING, CONFERENCE, PERSONAL
+  status                String       @default("SCHEDULED")             // SCHEDULED, COMPLETED, CANCELLED
+  
+  reminderMinutes       Int?                                            // Reminder X minutes before
+  
+  // Google/Outlook integration
+  externalId            String?                                         // ID dari external provider
+  externalProvider      String?                                         // GOOGLE, OUTLOOK, etc
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([ownerId])
+  @@index([startTime])
+  @@index([endTime])
+}
+
+/// LeadScoreRule model untuk lead scoring configuration
+model LeadScoreRule {
+  id                    String       @id @default(cuid())
+  name                  String
+  description           String?
+  
+  // Rule condition: JSON object {field: "...", operator: "...", value: "..."}
+  condition             String       @db.LongText                      // JSON condition
+  points                Int                                             // Points untuk rule ini
+  
+  isActive              Boolean      @default(true)
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+}
+
+/// LeadScoreLog model untuk tracking lead score changes
+model LeadScoreLog {
+  id                    String       @id @default(cuid())
+  leadId                String
+  lead                  Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  
+  previousScore         Int
+  newScore              Int
+  pointsAdded           Int
+  reason                String?                                         // Reason untuk score change
+  
+  scoredById            String
+  scoredBy              User         @relation("LeadScoredBy", fields: [scoredById], references: [id])
+  
+  createdAt             DateTime     @default(now())
+  
+  @@index([leadId])
+  @@index([createdAt])
+}
+
+/// Campaign model untuk email campaigns
+model Campaign {
+  id                    String       @id @default(cuid())
+  name                  String
+  description           String?      @db.LongText
+  type                  CampaignType @default(EMAIL)                  // EMAIL, SMS, WHATSAPP, SOCIAL
+  
+  // Status
+  status                CampaignStatus @default(DRAFT)                 // DRAFT, SCHEDULED, IN_PROGRESS, COMPLETED, PAUSED
+  
+  // Targeting
+  targetLeads           Lead[]       @relation("CampaignLeads")
+  segmentCriteria       String?      @db.LongText                      // JSON filter criteria
+  
+  // Scheduling
+  startDate             DateTime?
+  endDate               DateTime?
+  sentAt                DateTime?
+  
+  // Campaign steps
+  steps                 CampaignStep[]
+  
+  // Performance
+  totalSent             Int          @default(0)
+  totalOpened           Int          @default(0)
+  totalClicked          Int          @default(0)
+  totalConverted        Int          @default(0)
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([status])
+  @@index([type])
+}
+
+/// CampaignStep model untuk campaign automation steps (drip)
+model CampaignStep {
+  id                    String       @id @default(cuid())
+  campaignId            String
+  campaign              Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  
+  stepNumber            Int
+  name                  String
+  
+  // Trigger
+  triggerType           String                                          // TIME_DELAY, CONDITION
+  triggerValue          String?      @db.LongText                      // JSON value (delay in hours atau condition)
+  
+  // Action
+  actionType            String                                          // SEND_EMAIL, SEND_SMS, etc
+  templateId            String?
+  template              EmailTemplate? @relation(fields: [templateId], references: [id])
+  
+  isActive              Boolean      @default(true)
+  createdAt             DateTime     @default(now())
+  
+  @@index([campaignId])
+}
+
+/// WorkflowRule model untuk automation workflow
+model WorkflowRule {
+  id                    String       @id @default(cuid())
+  name                  String
+  description           String?
+  
+  // Trigger condition: JSON
+  triggerOn             String                                          // LEAD_CREATED, DEAL_STAGE_CHANGED, etc
+  triggerCondition      String       @db.LongText                      // JSON condition
+  
+  // Action: JSON array of actions
+  actions               String       @db.LongText                      // JSON array [{type: "...", params: {...}}]
+  
+  isActive              Boolean      @default(true)
+  executedCount         Int          @default(0)
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([isActive])
+  @@index([triggerOn])
+}
+
+/// WorkflowRun model untuk tracking workflow executions
+model WorkflowRun {
+  id                    String       @id @default(cuid())
+  workflowId            String
+  workflow              WorkflowRule @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  
+  entityType            String                                          // Lead, Deal, Contact
+  entityId              String
+  
+  status                String       @default("PENDING")               // PENDING, SUCCESS, FAILED
+  result                String?      @db.LongText                      // JSON result
+  error                 String?
+  
+  executedById          String
+  executedBy            User         @relation(fields: [executedById], references: [id])
+  
+  createdAt             DateTime     @default(now())
+  
+  @@index([workflowId])
+  @@index([entityType])
+}
+
+/// Notification model untuk user notifications
+model Notification {
+  id                    String       @id @default(cuid())
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type                  String                                          // TASK_ASSIGNED, DEAL_UPDATED, etc
+  title                 String
+  message               String?
+  link                  String?                                         // Link ke entity
+  
+  isRead                Boolean      @default(false)
+  readAt                DateTime?
+  
+  createdAt             DateTime     @default(now())
+  
+  @@index([userId])
+  @@index([isRead])
+}
+
+/// CustomField model untuk custom fields (EAV pattern)
+model CustomField {
+  id                    String       @id @default(cuid())
+  name                  String
+  label                 String
+  type                  String                                          // TEXT, NUMBER, DATE, SELECT, CHECKBOX
+  description           String?
+  
+  // Konfigurasi
+  entityType            String                                          // Lead, Contact, Deal, etc
+  isRequired            Boolean      @default(false)
+  isActive              Boolean      @default(true)
+  
+  // Select options (untuk type SELECT)
+  options               String?      @db.LongText                      // JSON array
+  
+  // Ordering
+  sortOrder             Int          @default(0)
+  
+  createdById           String
+  createdBy             User         @relation("CreatedByUser", fields: [createdById], references: [id])
+  
+  values                CustomFieldValue[]
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([entityType])
+  @@index([isActive])
+  @@unique([name, entityType])
+}
+
+/// CustomFieldValue model untuk custom field values
+model CustomFieldValue {
+  id                    String       @id @default(cuid())
+  customFieldId         String
+  customField           CustomField  @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
+  
+  // Polimorfik entity reference
+  entityType            String                                          // Lead, Contact, Deal, etc
+  entityId              String
+  
+  value                 String?      @db.LongText                      // Value (stored as string, JSON, atau number)
+  
+  // Optional relations untuk quick lookup
+  leadId                String?
+  lead                  Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  
+  contactId             String?
+  contact               Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  
+  dealId                String?
+  deal                  Deal?        @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  
+  taskId                String?
+  task                  Task?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  
+  activityId            String?
+  activity              Activity?    @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  
+  ticketId              String?
+  ticket                Ticket?      @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  
+  emailLogId            String?
+  emailLog              EmailLog?    @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([customFieldId])
+  @@index([entityType, entityId])
+  @@unique([customFieldId, entityType, entityId])
+}
+
+/// SocialAccount model untuk social media accounts
+model SocialAccount {
+  id                    String       @id @default(cuid())
+  contactId             String
+  contact               Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  
+  platform              String                                          // LINKEDIN, TWITTER, FACEBOOK, INSTAGRAM
+  username              String
+  url                   String?
+  followers             Int          @default(0)
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@unique([contactId, platform, username])
+  @@index([contactId])
+}
+
+/// SocialMessage model untuk social media messages
+model SocialMessage {
+  id                    String       @id @default(cuid())
+  platform              String                                          // LINKEDIN, TWITTER, FACEBOOK, INSTAGRAM
+  platform_id           String
+  
+  senderUsername        String
+  senderName            String?
+  message               String       @db.LongText
+  messageType           String                                          // DIRECT_MESSAGE, COMMENT, MENTION
+  
+  sentiment              String?                                         // POSITIVE, NEUTRAL, NEGATIVE
+  
+  isResolved            Boolean      @default(false)
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([platform])
+  @@index([isResolved])
+}
+
+/// WhatsAppMessage model untuk WhatsApp messages
+model WhatsAppMessage {
+  id                    String       @id @default(cuid())
+  to                    String                                          // Phone number
+  from                  String                                          // Sender number (company)
+  
+  messageText           String       @db.LongText
+  mediaUrl              String?                                         // Image, document URL
+  mediaType             String?                                         // image, document, audio, video
+  
+  status                String       @default("SENT")                  // SENT, DELIVERED, READ, FAILED
+  messageId             String?      @unique                           // External message ID dari WhatsApp
+  
+  contactId             String?
+  contact               Contact?     @relation(fields: [contactId], references: [id])
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([to])
+  @@index([status])
+  @@index([contactId])
+}
+
+/// SmsMessage model untuk SMS messages
+model SmsMessage {
+  id                    String       @id @default(cuid())
+  to                    String                                          // Phone number
+  from                  String                                          // Sender ID
+  
+  messageText           String       @db.LongText
+  status                String       @default("SENT")                  // SENT, DELIVERED, FAILED
+  messageId             String?      @unique
+  
+  contactId             String?
+  contact               Contact?     @relation(fields: [contactId], references: [id])
+  
+  createdAt             DateTime     @default(now())
+  
+  @@index([to])
+  @@index([status])
+}
+
+/// GamificationPoint model untuk user points
+model GamificationPoint {
+  id                    String       @id @default(cuid())
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  action                String                                          // DEAL_WON, CALL_MADE, etc
+  points                Int
+  description           String?
+  
+  // Reference ke entity yang generate points
+  referenceType         String?                                         // Deal, Lead, etc
+  referenceId           String?
+  
+  createdAt             DateTime     @default(now())
+  
+  @@index([userId])
+  @@index([action])
+}
+
+/// Badge model untuk achievement badges
+model Badge {
+  id                    String       @id @default(cuid())
+  name                  String       @unique
+  description           String?
+  icon                  String?                                         // URL atau emoji
+  
+  // Criteria
+  criteriaType          String                                          // POINTS_THRESHOLD, DEAL_COUNT, etc
+  criteriaValue         Int
+  
+  isActive              Boolean      @default(true)
+  createdAt             DateTime     @default(now())
+  
+  userBadges            UserBadge[]
+  
+  @@index([isActive])
+}
+
+/// UserBadge model - relation antara User dan Badge
+model UserBadge {
+  id                    String       @id @default(cuid())
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  badgeId               String
+  badge                 Badge        @relation(fields: [badgeId], references: [id])
+  
+  awardedAt             DateTime     @default(now())
+  
+  @@unique([userId, badgeId])
+  @@index([userId])
+}
+
+/// CustomerPortalAccount model untuk customer self-service portal
+model CustomerPortalAccount {
+  id                    String       @id @default(cuid())
+  email                 String       @unique
+  password              String
+  firstName             String
+  lastName              String
+  
+  // Relation ke account manager
+  managerId             String?
+  manager               User?        @relation("PortalAccountManager", fields: [managerId], references: [id])
+  
+  companyName           String?
+  
+  isActive              Boolean      @default(true)
+  lastLoginAt           DateTime?
+  
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  
+  @@index([email])
+  @@index([isActive])
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum Role {
+  ADMIN
+  MANAGER
+  SALES
+  VIEWER
+}
+
+enum LeadSource {
+  WEB_FORM
+  REFERRAL
+  COLD_CALL
+  EMAIL
+  SOCIAL
+  OTHER
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  LOST
+}
+
+enum Temperature {
+  COLD
+  WARM
+  HOT
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum DealStage {
+  PROSPECT
+  QUALIFICATION
+  PROPOSAL
+  NEGOTIATION
+  DECISION
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+enum DealStatus {
+  OPEN
+  WON
+  LOST
+}
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  NOTE
+  TASK
+}
+
+enum ActivityStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING
+  RESOLVED
+  CLOSED
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
+  BOUNCED
+  OPENED
+  CLICKED
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum CampaignType {
+  EMAIL
+  SMS
+  WHATSAPP
+  SOCIAL
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  PAUSED
+}
